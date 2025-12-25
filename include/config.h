@@ -1,0 +1,53 @@
+// WiFi Configuration
+#define MAX_WIFI_NETWORKS 5
+#define WIFI_CONNECT_TIMEOUT 10000  // 10 seconds per network
+#define HOTSPOT_SSID "ESP32-Rack-Setup"
+#define HOTSPOT_PASSWORD "configure123"
+
+// Default WiFi Network (Fallback)
+#define DEFAULT_WIFI_SSID "tekniverkko"
+#define DEFAULT_WIFI_PASSWORD "OLENtae1"
+
+// Default MQTT Configuration
+#define DEFAULT_MQTT_BROKER "192.168.1.15"
+#define DEFAULT_MQTT_PORT 1883
+#define DEFAULT_MQTT_USER ""
+#define DEFAULT_MQTT_PASSWORD ""
+#define DEFAULT_MQTT_TOPIC_PREFIX "esp/rack"
+
+// Default Fan Control Configuration
+#define DEFAULT_FAN_MIN_TEMP 25.0f
+#define DEFAULT_FAN_MAX_TEMP 40.0f
+#define DEFAULT_SENSOR_COUNT 2  // Default number of active sensors (1-5)
+
+// Hardware Configuration
+#define ONE_WIRE_BUS 4          // DS18B20 Temperature sensors
+#define MAX_SENSORS 5           // Maximum number of temperature sensors
+
+// Dual Fan Configuration (Noctua NF-F12 industrialPPC-2000 PWM)
+#define FAN1_PWM_PIN 5          // Fan 1 PWM control
+#define FAN1_TACHO_PIN 18       // Fan 1 Tachometer (speed feedback)
+#define FAN2_PWM_PIN 19         // Fan 2 PWM control  
+#define FAN2_TACHO_PIN 21       // Fan 2 Tachometer (speed feedback)
+
+#define TEMPERATURE_PRECISION 12
+
+// PWM Configuration
+#define PWM_FREQ 25000
+#define PWM_RESOLUTION 8
+#define PWM_CHANNEL_FAN1 0
+#define PWM_CHANNEL_FAN2 1
+
+// Network Configuration
+#define HTTP_PORT 80
+#define DEVICE_NAME "ESP32-Rack-Controller"
+
+// Update Intervals (milliseconds)
+#define TEMP_READ_INTERVAL 2000      // Read sensors every 2 seconds
+#define RPM_READ_INTERVAL 1000       // Read fan RPM every second
+#define MQTT_MIN_INTERVAL 5000       // Min 5 seconds between MQTT updates
+#define MQTT_REGULAR_INTERVAL 60000  // Regular MQTT update every minute
+#define MQTT_CHANGE_THRESHOLD 1.0f   // Send if > 1% change
+
+// EEPROM/Preferences Configuration
+#define PREFS_NAMESPACE "fanctrl"

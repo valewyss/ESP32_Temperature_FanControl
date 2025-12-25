@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>ESP32 Rack Controller</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1 class="header">🌡️ ESP32 Rack Fan Controller</h1>
+        
+        <div class="status" id="status">
+            📡 Loading...
+        </div>
+        
+        <!-- Temperature Display -->
+        <div class="grid" id="tempGrid">
+            <!-- Sensors werden dynamisch hinzugefügt -->
+        </div>
+        
+        <!-- Fan Control -->
+        <div class="card fan-card">
+            <h3>💨 Fan Control</h3>
+            
+            <div class="toggle-container">
+                <label class="toggle">
+                    <input type="checkbox" id="manualMode" onchange="toggleManualMode()">
+                    <span class="toggle-slider"></span>
+                </label>
+                <span id="modeLabel">Mode: Auto</span>
+            </div>
+            
+            <div class="fan-controls">
+                <div class="fan-speed-display">
+                    <div class="speed-item">
+                        <label>Target PWM Speed:</label>
+                        <span class="speed-value" id="fanSpeed">0</span><span class="unit">%</span>
+                    </div>
+                    <div class="speed-item">
+                        <label>Fan 1 RPM:</label>
+                        <span class="speed-value rpm" id="fan1RPM">0</span><span class="unit">RPM</span>
+                    </div>
+                    <div class="speed-item">
+                        <label>Fan 2 RPM:</label>
+                        <span class="speed-value rpm" id="fan2RPM">0</span><span class="unit">RPM</span>
+                    </div>
+                </div>
+                
+                <div id="manualControls" style="display: none;">
+                    <input type="range" min="0" max="100" value="0" step="5" class="slider" id="fanSlider">
+                    <div style="margin-top: 10px;">
+                        <button class="btn btn-secondary" onclick="setManualFan(0)">0%</button>
+                        <button class="btn btn-secondary" onclick="setManualFan(25)">25%</button>
+                        <button class="btn btn-secondary" onclick="setManualFan(50)">50%</button>
+                        <button class="btn btn-secondary" onclick="setManualFan(75)">75%</button>
+                        <button class="btn btn-primary" onclick="setManualFan(100)">100%</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Auto Control Settings -->
+        <div class="card config-card">
+            <h3>⚙️ Auto Control Settings</h3>
+            <div class="config-grid">
+                <div>
+                    <label>Active Sensors</label>
+                    <input type="number" id="activeSensorCount" min="1" max="5" step="1" class="input-field">
+                    <span class="unit">(1-5)</span>
+                </div>
+                <div>
+                    <label>Min Temperature (0% Speed)</label>
+                    <input type="number" id="fanMinTemp" step="0.5" class="input-field">
+                    <span class="unit">°C</span>
+                </div>
+                <div>
+                    <label>Max Temperature (100% Speed)</label>
+                    <input type="number" id="fanMaxTemp" step="0.5" class="input-field">
+                    <span class="unit">°C</span>
+                </div>
+            </div>
+            <button class="btn btn-primary" onclick="saveFanConfig()">Save Fan Settings</button>
+        </div>
+        
+        <!-- MQTT Configuration -->
+        <div class="card config-card">
+            <h3>📡 MQTT Configuration</h3>
+            <div class="status-indicator">
+                MQTT Status: <span id="mqttStatus" class="status-badge">Disconnected</span>
+            </div>
+            <div class="config-grid">
+                <div>
+                    <label>MQTT Broker</label>
+                    <input type="text" id="mqttBroker" class="input-field" placeholder="192.168.1.12">
+                </div>
+                <div>
+                    <label>Port</label>
+                    <input type="number" id="mqttPort" class="input-field" placeholder="1883">
+                </div>
+                <div>
+                    <label>Topic Prefix</label>
+                    <input type="text" id="mqttTopicPrefix" class="input-field" placeholder="esp/rack">
+                </div>
+                <div>
+                    <label>Username (optional)</label>
+                    <input type="text" id="mqttUser" class="input-field" placeholder="Leave empty if not needed">
+                </div>
+                <div>
+                    <label>Password (optional)</label>
+                    <input type="password" id="mqttPassword" class="input-field" placeholder="Leave empty if not needed">
+                </div>
+            </div>
+            <button class="btn btn-primary" onclick="saveMqttConfig()">Save MQTT Settings</button>
+        </div>
+        
+        <!-- WiFi Configuration -->
+        <div class="card">
+            <h3>📶 WiFi Networks</h3>
+            <p class="info-text">Manage up to 5 WiFi networks. Device will try to connect sequentially on startup.</p>
+            
+            <div id="wifiStatus" class="wifi-status">
+                <p><strong>Status:</strong> <span id="wifiMode">Normal Mode</span></p>
+                <p><strong>Connected to:</strong> <span id="connectedWifi">--</span></p>
+            </div>
+            
+            <div class="wifi-networks" id="wifiNetworksList">
+                <!-- Networks will be loaded here -->
+            </div>
+            
+            <div class="add-wifi-section">
+                <h4>➕ Add New Network</h4>
+                <div class="config-grid">
+                    <div>
+                        <label>SSID</label>
+                        <input type="text" id="newWifiSsid" class="input-field" placeholder="Network name">
+                    </div>
+                    <div>
+                        <label>Password</label>
+                        <input type="password" id="newWifiPassword" class="input-field" placeholder="Network password">
+                    </div>
+                </div>
+                <button class="btn btn-primary" onclick="addWifiNetwork()">Add Network</button>
+                <button class="btn btn-secondary" onclick="scanWifiNetworks()">Scan Networks</button>
+            </div>
+            
+            <div id="wifiScanResults" class="wifi-scan-results" style="display: none;">
+                <h4>Available Networks:</h4>
+                <div id="scanResultsList"></div>
+            </div>
+        </div>
+        
+        <!-- System Info -->
+        <div class="card">
+            <h3>ℹ️ System Info</h3>
+            <p><strong>Device:</strong> ESP32-Rack-Controller</p>
+            <p><strong>IP Address:</strong> <span id="ipAddress">--</span></p>
+            <p><strong>Uptime:</strong> <span id="uptime">0</span> seconds</p>
+            <div style="margin-top: 15px;">
+                <button class="btn btn-secondary" onclick="restartDevice()">Restart Device</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/script.js"></script>
+</body>
+</html>
