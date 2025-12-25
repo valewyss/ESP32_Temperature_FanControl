@@ -5,8 +5,8 @@
 #define HOTSPOT_PASSWORD "configure123"
 
 // Default WiFi Network (Fallback)
-#define DEFAULT_WIFI_SSID "tekniverkko"
-#define DEFAULT_WIFI_PASSWORD "OLENtae1"
+#define DEFAULT_WIFI_SSID "WLAN-NAME"
+#define DEFAULT_WIFI_PASSWORD "wlan-password"
 
 // Default MQTT Configuration
 #define DEFAULT_MQTT_BROKER "192.168.1.15"

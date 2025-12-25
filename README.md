@@ -82,8 +82,8 @@ http://<ESP32-IP-Address>
 ### WiFi (hardcoded)
 In `include/config.h`:
 ```cpp
-#define WIFI_SSID "tekniverkko"
-#define WIFI_PASSWORD "OLENtae1"
+#define WIFI_SSID "WLAN-NAME"
+#define WIFI_PASSWORD "wlan-password"
 ```
 
 ### MQTT (über Web Interface anpassbar)
