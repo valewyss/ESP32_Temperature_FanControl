@@ -18,7 +18,9 @@
 // Default Fan Control Configuration
 #define DEFAULT_FAN_MIN_TEMP 25.0f
 #define DEFAULT_FAN_MAX_TEMP 40.0f
+#define DEFAULT_FAN_MIN_SPEED 15  // Minimum PWM % (0-100) - fan won't run below this
 #define DEFAULT_SENSOR_COUNT 2  // Default number of active sensors (1-5)
+#define DEFAULT_MQTT_ENABLED true  // Enable MQTT by default
 
 // Hardware Configuration
 #define ONE_WIRE_BUS 4          // DS18B20 Temperature sensors
@@ -37,6 +39,11 @@
 #define PWM_RESOLUTION 8
 #define PWM_CHANNEL_FAN1 0
 #define PWM_CHANNEL_FAN2 1
+
+// Fan minimum speed threshold
+// Most PWM fans cannot reliably run below 10-20% duty cycle
+// Below this value, set to 0% (stop fan)
+#define FAN_MIN_SPEED_PERCENT 10  // Minimum PWM % (0 = off, or >= 10%)
 
 // Network Configuration
 #define HTTP_PORT 80

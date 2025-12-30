@@ -79,6 +79,11 @@
                     <input type="number" id="fanMaxTemp" step="0.5" class="input-field">
                     <span class="unit">°C</span>
                 </div>
+                <div>
+                    <label>Min Fan Speed</label>
+                    <input type="number" id="fanMinSpeed" min="0" max="100" step="5" class="input-field">
+                    <span class="unit">%</span>
+                </div>
             </div>
             <button class="btn btn-primary" onclick="saveFanConfig()">Save Fan Settings</button>
         </div>
@@ -89,6 +94,15 @@
             <div class="status-indicator">
                 MQTT Status: <span id="mqttStatus" class="status-badge">Disconnected</span>
             </div>
+            
+            <div class="toggle-container" style="margin-bottom: 20px;">
+                <label class="toggle">
+                    <input type="checkbox" id="mqttEnabled" onchange="toggleMQTT()">
+                    <span class="toggle-slider"></span>
+                </label>
+                <span id="mqttEnabledLabel">MQTT: Enabled</span>
+            </div>
+            
             <div class="config-grid">
                 <div>
                     <label>MQTT Broker</label>

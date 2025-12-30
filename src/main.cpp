@@ -56,6 +56,8 @@ String mqttPassword;
 String mqttTopicPrefix;
 float fanMinTemp;
 float fanMaxTemp;
+int fanMinSpeed;        // Minimum fan speed % (15% for Noctua fans)
+bool mqttEnabled;       // Enable/disable MQTT
 
 // Last MQTT values for change detection
 float lastMqttTemps[MAX_SENSORS] = {-999.0, -999.0, -999.0, -999.0, -999.0};
@@ -98,14 +100,17 @@ void loadConfiguration() {
     // Fan Control Configuration
     fanMinTemp = preferences.getFloat("fan_min_temp", DEFAULT_FAN_MIN_TEMP);
     fanMaxTemp = preferences.getFloat("fan_max_temp", DEFAULT_FAN_MAX_TEMP);
+    fanMinSpeed = preferences.getInt("fan_min_speed", DEFAULT_FAN_MIN_SPEED);
     activeSensorCount = preferences.getInt("sensor_count", DEFAULT_SENSOR_COUNT);
+    mqttEnabled = preferences.getBool("mqtt_enabled", DEFAULT_MQTT_ENABLED);
     
     preferences.end();
     
     Serial.println("=== Configuration Loaded ===");
     Serial.printf("MQTT Broker: %s:%d\n", mqttBroker.c_str(), mqttPort);
     Serial.printf("MQTT Topic Prefix: %s\n", mqttTopicPrefix.c_str());
-    Serial.printf("Fan Control: %.1f°C - %.1f°C\n", fanMinTemp, fanMaxTemp);
+    Serial.printf("MQTT Enabled: %s\n", mqttEnabled ? "Yes" : "No");
+    Serial.printf("Fan Control: %.1f°C - %.1f°C (Min Speed: %d%%)\n", fanMinTemp, fanMaxTemp, fanMinSpeed);
     Serial.printf("Active Sensors: %d\n", activeSensorCount);
 }
 
@@ -119,6 +124,8 @@ void saveConfiguration() {
     preferences.putString("mqtt_prefix", mqttTopicPrefix);
     preferences.putFloat("fan_min_temp", fanMinTemp);
     preferences.putFloat("fan_max_temp", fanMaxTemp);
+    preferences.putInt("fan_min_speed", fanMinSpeed);
+    preferences.putBool("mqtt_enabled", mqttEnabled);
     
     preferences.end();
     
@@ -244,8 +251,8 @@ void setupMQTT() {
 }
 
 void reconnectMQTT() {
-    // Don't try to connect to MQTT in hotspot mode
-    if (isHotspotMode) {
+    // Don't try to connect to MQTT in hotspot mode or if MQTT is disabled
+    if (isHotspotMode || !mqttEnabled) {
         return;
     }
     
@@ -295,10 +302,11 @@ void setupFan() {
     ledcAttachPin(FAN2_PWM_PIN, PWM_CHANNEL_FAN2);
     
     // Setup Tacho pins for RPM feedback with interrupts
+    // Use INPUT_PULLUP to enable ESP32's internal pull-up resistors (~45kΩ)
     pinMode(FAN1_TACHO_PIN, INPUT_PULLUP);
     pinMode(FAN2_TACHO_PIN, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(FAN1_TACHO_PIN), fan1TachoISR, FALLING);
-    attachInterrupt(digitalPinToInterrupt(FAN2_TACHO_PIN), fan2TachoISR, FALLING);
+    attachInterrupt(digitalPinToInterrupt(FAN1_TACHO_PIN), fan1TachoISR, RISING);
+    attachInterrupt(digitalPinToInterrupt(FAN2_TACHO_PIN), fan2TachoISR, RISING);
     
     setFanSpeed(0);
     Serial.println("Dual fan controller initialized with RPM feedback (NF-F12 industrialPPC-2000)");
@@ -308,26 +316,86 @@ void readFanRPM() {
     unsigned long currentTime = millis();
     unsigned long elapsed = currentTime - lastRpmRead;
     
+    // Initialize lastRpmRead on first call
+    if (lastRpmRead == 0) {
+        lastRpmRead = currentTime;
+        return;
+    }
+    
     if (elapsed >= RPM_READ_INTERVAL) {
-        // Noctua fans: 2 pulses per revolution
-        // RPM = (pulses / 2) * (60000 / elapsed_ms)
-        fan1RPM = (fan1PulseCount / 2) * (60000 / elapsed);
-        fan2RPM = (fan2PulseCount / 2) * (60000 / elapsed);
-        
-        // Reset counters
+        // Disable interrupts while reading counters to avoid race conditions
+        noInterrupts();
+        unsigned long fan1Pulses = fan1PulseCount;
+        unsigned long fan2Pulses = fan2PulseCount;
         fan1PulseCount = 0;
         fan2PulseCount = 0;
+        interrupts();
+        
+        // Noctua fans: 2 pulses per revolution
+        // RPM = (pulses / 2) * (60000 / elapsed_ms)
+        // Fix: Use float division to avoid integer truncation
+        // Simplified: RPM = (pulses * 30000) / elapsed_ms
+        
+        // Sanity check: Max 2200 RPM means max ~73 pulses/second at 2 PPR
+        // Over 1000 pulses/sec = definitely noise!
+        float fan1PPS = (float)fan1Pulses / (elapsed / 1000.0);
+        float fan2PPS = (float)fan2Pulses / (elapsed / 1000.0);
+        
+        if (fan1PPS > 1000) {
+            Serial.printf("[ERROR] Fan1: %lu pulses in %lu ms (%.0f Hz) - NOISE DETECTED! Using 0 RPM\n", 
+                         fan1Pulses, elapsed, fan1PPS);
+            fan1RPM = 0;
+        } else {
+            fan1RPM = (fan1Pulses * 30000) / elapsed;
+        }
+        
+        if (fan2PPS > 1000) {
+            Serial.printf("[ERROR] Fan2: %lu pulses in %lu ms (%.0f Hz) - NOISE DETECTED! Using 0 RPM\n", 
+                         fan2Pulses, elapsed, fan2PPS);
+            fan2RPM = 0;
+        } else {
+            fan2RPM = (fan2Pulses * 30000) / elapsed;
+        }
+        
+        // Debug output
+        Serial.printf("[RPM] Fan1: %lu pulses in %lu ms = %d RPM | Fan2: %lu pulses in %lu ms = %d RPM\n",
+                     fan1Pulses, elapsed, fan1RPM, fan2Pulses, elapsed, fan2RPM);
+        
         lastRpmRead = currentTime;
     }
 }
 
 void setFanSpeed(int speed) {
     fanSpeed = constrain(speed, 0, 100);
-    int pwmValue = map(fanSpeed, 0, 100, 0, 255);
     
-    // Control both fans with the same speed
-    ledcWrite(PWM_CHANNEL_FAN1, pwmValue);
-    ledcWrite(PWM_CHANNEL_FAN2, pwmValue);
+    // Apply minimum speed threshold: 0% or >= fanMinSpeed%
+    // Prevents fan from stalling at very low speeds
+    if (fanSpeed > 0 && fanSpeed < fanMinSpeed) {
+        fanSpeed = fanMinSpeed;
+    }
+    
+    if (fanSpeed == 0) {
+        // STOP: Detach PWM completely and set pin LOW
+        ledcDetachPin(FAN1_PWM_PIN);
+        ledcDetachPin(FAN2_PWM_PIN);
+        pinMode(FAN1_PWM_PIN, OUTPUT);
+        pinMode(FAN2_PWM_PIN, OUTPUT);
+        digitalWrite(FAN1_PWM_PIN, LOW);
+        digitalWrite(FAN2_PWM_PIN, LOW);
+        Serial.println("[PWM] Fan speed: 0% - STOPPED");
+    } else {
+        // Re-attach PWM channels if they were detached
+        ledcAttachPin(FAN1_PWM_PIN, PWM_CHANNEL_FAN1);
+        ledcAttachPin(FAN2_PWM_PIN, PWM_CHANNEL_FAN2);
+        
+        int pwmValue = map(fanSpeed, 0, 100, 0, 255);
+        
+        // Control both fans with the same speed
+        ledcWrite(PWM_CHANNEL_FAN1, pwmValue);
+        ledcWrite(PWM_CHANNEL_FAN2, pwmValue);
+        
+        Serial.printf("[PWM] Fan speed: %d%% -> PWM value: %d/255\n", fanSpeed, pwmValue);
+    }
 }
 
 // ==================== Temperature Reading ====================
@@ -436,11 +504,6 @@ void publishToMQTT() {
         if (abs(fanSpeed - lastMqttFanSpeed) >= 1) {
             shouldPublish = true;
         }
-        
-        // Check RPM changes (> 50 RPM difference)
-        if (abs(fan1RPM - lastMqttFan1RPM) > 50 || abs(fan2RPM - lastMqttFan2RPM) > 50) {
-            shouldPublish = true;
-        }
     }
     
     if (!shouldPublish) return;
@@ -461,18 +524,6 @@ void publishToMQTT() {
     mqttClient.publish(fanTopic.c_str(), fanPayload.c_str(), true);
     lastMqttFanSpeed = fanSpeed;
     
-    // Publish Fan 1 RPM (actual speed)
-    String fan1RpmTopic = mqttTopicPrefix + "/fan/fan1_rpm";
-    String fan1RpmPayload = String(fan1RPM);
-    mqttClient.publish(fan1RpmTopic.c_str(), fan1RpmPayload.c_str(), true);
-    lastMqttFan1RPM = fan1RPM;
-    
-    // Publish Fan 2 RPM (actual speed)
-    String fan2RpmTopic = mqttTopicPrefix + "/fan/fan2_rpm";
-    String fan2RpmPayload = String(fan2RPM);
-    mqttClient.publish(fan2RpmTopic.c_str(), fan2RpmPayload.c_str(), true);
-    lastMqttFan2RPM = fan2RPM;
-    
     lastMqttUpdate = now;
     
     Serial.print("Published to MQTT: ");
@@ -481,7 +532,7 @@ void publishToMQTT() {
             Serial.printf("T%d=%.1f°C ", i+1, temperatures[i]);
         }
     }
-    Serial.printf("| Fan=%d%% (Fan1=%d RPM, Fan2=%d RPM)\n", fanSpeed, fan1RPM, fan2RPM);
+    Serial.printf("| Fan=%d%%\n", fanSpeed);
 }
 
 // ==================== File System ====================
@@ -556,11 +607,13 @@ void setupWebServer() {
         doc["manualFanSpeed"] = manualFanSpeed;
         doc["fanMinTemp"] = fanMinTemp;
         doc["fanMaxTemp"] = fanMaxTemp;
+        doc["fanMinSpeed"] = fanMinSpeed;    // Minimum fan speed %
         doc["mqttBroker"] = mqttBroker;
         doc["mqttPort"] = mqttPort;
         doc["mqttUser"] = mqttUser;
         doc["mqttTopicPrefix"] = mqttTopicPrefix;
         doc["mqttConnected"] = mqttClient.connected();
+        doc["mqttEnabled"] = mqttEnabled;    // MQTT enable/disable
         doc["uptime"] = millis() / 1000;
         doc["ipAddress"] = WiFi.localIP().toString();
         
@@ -633,6 +686,25 @@ void setupWebServer() {
         }
         if (doc.containsKey("fanMaxTemp")) {
             fanMaxTemp = doc["fanMaxTemp"];
+        }
+        if (doc.containsKey("fanMinSpeed")) {
+            int newMinSpeed = doc["fanMinSpeed"];
+            fanMinSpeed = constrain(newMinSpeed, 0, 100);
+        }
+        
+        // Update MQTT enabled/disabled
+        if (doc.containsKey("mqttEnabled")) {
+            bool newMqttEnabled = doc["mqttEnabled"];
+            if (newMqttEnabled != mqttEnabled) {
+                mqttEnabled = newMqttEnabled;
+                if (!mqttEnabled && mqttClient.connected()) {
+                    mqttClient.disconnect();
+                    Serial.println("MQTT disabled by user");
+                } else if (mqttEnabled) {
+                    Serial.println("MQTT enabled by user");
+                    needsMqttReconnect = true;
+                }
+            }
         }
         
         // Update sensor count

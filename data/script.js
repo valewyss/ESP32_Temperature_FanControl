@@ -68,6 +68,17 @@ function updateUI(data) {
     if (document.activeElement.id !== 'fanMaxTemp') {
         document.getElementById('fanMaxTemp').value = data.fanMaxTemp;
     }
+    if (document.activeElement.id !== 'fanMinSpeed') {
+        document.getElementById('fanMinSpeed').value = data.fanMinSpeed || 15;
+    }
+    
+    // MQTT enabled toggle
+    const mqttEnabledCheckbox = document.getElementById('mqttEnabled');
+    const mqttEnabledLabel = document.getElementById('mqttEnabledLabel');
+    if (mqttEnabledCheckbox) {
+        mqttEnabledCheckbox.checked = data.mqttEnabled;
+        mqttEnabledLabel.textContent = data.mqttEnabled ? 'MQTT: Enabled' : 'MQTT: Disabled';
+    }
     
     // MQTT settings (only update if not currently being edited)
     if (document.activeElement.id !== 'mqttBroker') {
@@ -200,6 +211,7 @@ async function saveFanConfig() {
     const activeSensorCount = parseInt(document.getElementById('activeSensorCount').value);
     const fanMinTemp = parseFloat(document.getElementById('fanMinTemp').value);
     const fanMaxTemp = parseFloat(document.getElementById('fanMaxTemp').value);
+    const fanMinSpeed = parseInt(document.getElementById('fanMinSpeed').value);
     
     if (activeSensorCount < 1 || activeSensorCount > 5) {
         alert('Active sensor count must be between 1 and 5!');
@@ -208,6 +220,11 @@ async function saveFanConfig() {
     
     if (fanMinTemp >= fanMaxTemp) {
         alert('Min temperature must be lower than max temperature!');
+        return;
+    }
+    
+    if (fanMinSpeed < 0 || fanMinSpeed > 100) {
+        alert('Min fan speed must be between 0% and 100%!');
         return;
     }
     
@@ -220,7 +237,8 @@ async function saveFanConfig() {
             body: JSON.stringify({
                 activeSensorCount: activeSensorCount,
                 fanMinTemp: fanMinTemp,
-                fanMaxTemp: fanMaxTemp
+                fanMaxTemp: fanMaxTemp,
+                fanMinSpeed: fanMinSpeed
             })
         });
         
@@ -234,6 +252,40 @@ async function saveFanConfig() {
     } catch (error) {
         console.error('Error saving fan config:', error);
         alert('Failed to save fan settings');
+    }
+}
+
+// Toggle MQTT enable/disable
+async function toggleMQTT() {
+    const mqttEnabled = document.getElementById('mqttEnabled').checked;
+    
+    try {
+        const response = await fetch('/api/config', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                mqttEnabled: mqttEnabled
+            })
+        });
+        
+        const result = await response.json();
+        if (result.success) {
+            const label = document.getElementById('mqttEnabledLabel');
+            label.textContent = mqttEnabled ? 'MQTT: Enabled' : 'MQTT: Disabled';
+            alert(mqttEnabled ? 'MQTT enabled!' : 'MQTT disabled!');
+            loadData(); // Refresh data
+        } else {
+            alert('Failed to update MQTT status');
+            // Revert checkbox
+            document.getElementById('mqttEnabled').checked = !mqttEnabled;
+        }
+    } catch (error) {
+        console.error('Error toggling MQTT:', error);
+        alert('Failed to update MQTT status');
+        // Revert checkbox
+        document.getElementById('mqttEnabled').checked = !mqttEnabled;
     }
 }
 
