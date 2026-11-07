@@ -5,8 +5,10 @@
 #define HOTSPOT_PASSWORD "configure123"
 
 // Default WiFi Network (Fallback)
-#define DEFAULT_WIFI_SSID "WLAN-NAME"
-#define DEFAULT_WIFI_PASSWORD "wlan-password"
+//#define DEFAULT_WIFI_SSID "WLAN-NAME"
+//#define DEFAULT_WIFI_PASSWORD "wlan-password"
+#define DEFAULT_WIFI_SSID "tekniverKKo"
+#define DEFAULT_WIFI_PASSWORD "OLENtae7"
 
 // Default MQTT Configuration
 #define DEFAULT_MQTT_BROKER "192.168.1.15"
@@ -19,6 +21,7 @@
 #define DEFAULT_FAN_MIN_TEMP 25.0f
 #define DEFAULT_FAN_MAX_TEMP 40.0f
 #define DEFAULT_FAN_MIN_SPEED 15  // Minimum PWM % (0-100) - fan won't run below this
+#define DEFAULT_FAN_AUTO_INTERVAL_SECONDS 60
 #define DEFAULT_SENSOR_COUNT 2  // Default number of active sensors (1-5)
 #define DEFAULT_MQTT_ENABLED true  // Enable MQTT by default
 
@@ -27,10 +30,11 @@
 #define MAX_SENSORS 5           // Maximum number of temperature sensors
 
 // Dual Fan Configuration (Noctua NF-F12 industrialPPC-2000 PWM)
-#define FAN1_PWM_PIN 5          // Fan 1 PWM control
-#define FAN1_TACHO_PIN 18       // Fan 1 Tachometer (speed feedback)
-#define FAN2_PWM_PIN 19         // Fan 2 PWM control  
-#define FAN2_TACHO_PIN 21       // Fan 2 Tachometer (speed feedback)
+// PWM pins grouped together, Tacho pins far away to avoid EMI coupling
+#define FAN1_PWM_PIN 5          // Fan 1 PWM control (GPIO 5)
+#define FAN2_PWM_PIN 18         // Fan 2 PWM control (GPIO 18)
+#define FAN1_TACHO_PIN 32       // Fan 1 Tachometer - far from PWM! (GPIO 32)
+#define FAN2_TACHO_PIN 33       // Fan 2 Tachometer - far from PWM! (GPIO 33)
 
 #define TEMPERATURE_PRECISION 12
 

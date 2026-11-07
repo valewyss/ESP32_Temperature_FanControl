@@ -1,6 +1,7 @@
 // Global state
 let updateInterval;
 let currentData = {};
+let fanAutoIntervalDirty = false;
 
 // Initialize on page load
 window.addEventListener('DOMContentLoaded', function() {
@@ -69,7 +70,10 @@ function updateUI(data) {
         document.getElementById('fanMaxTemp').value = data.fanMaxTemp;
     }
     if (document.activeElement.id !== 'fanMinSpeed') {
-        document.getElementById('fanMinSpeed').value = data.fanMinSpeed || 15;
+        document.getElementById('fanMinSpeed').value = data.fanMinSpeed ?? 15;
+    }
+    if (!fanAutoIntervalDirty && document.activeElement.id !== 'fanAutoIntervalSeconds') {
+        document.getElementById('fanAutoIntervalSeconds').value = data.fanAutoIntervalSeconds;
     }
     
     // MQTT enabled toggle
@@ -204,6 +208,9 @@ document.addEventListener('DOMContentLoaded', function() {
             setManualFan(parseInt(this.value));
         });
     }
+    document.getElementById('fanAutoIntervalSeconds').addEventListener('input', function() {
+        fanAutoIntervalDirty = true;
+    });
 });
 
 // Save fan configuration
@@ -212,6 +219,8 @@ async function saveFanConfig() {
     const fanMinTemp = parseFloat(document.getElementById('fanMinTemp').value);
     const fanMaxTemp = parseFloat(document.getElementById('fanMaxTemp').value);
     const fanMinSpeed = parseInt(document.getElementById('fanMinSpeed').value);
+    const intervalInput = document.getElementById('fanAutoIntervalSeconds').value;
+    const fanAutoIntervalSeconds = Number(intervalInput);
     
     if (activeSensorCount < 1 || activeSensorCount > 5) {
         alert('Active sensor count must be between 1 and 5!');
@@ -227,6 +236,11 @@ async function saveFanConfig() {
         alert('Min fan speed must be between 0% and 100%!');
         return;
     }
+    if (intervalInput === '' || !Number.isInteger(fanAutoIntervalSeconds) ||
+        fanAutoIntervalSeconds < 2 || fanAutoIntervalSeconds > 3600) {
+        alert('Auto speed change interval must be a whole number between 2 and 3600 seconds!');
+        return;
+    }
     
     try {
         const response = await fetch('/api/config', {
@@ -238,16 +252,18 @@ async function saveFanConfig() {
                 activeSensorCount: activeSensorCount,
                 fanMinTemp: fanMinTemp,
                 fanMaxTemp: fanMaxTemp,
-                fanMinSpeed: fanMinSpeed
+                fanMinSpeed: fanMinSpeed,
+                fanAutoIntervalSeconds: fanAutoIntervalSeconds
             })
         });
         
         const result = await response.json();
         if (result.success) {
+            fanAutoIntervalDirty = false;
             alert('Fan settings saved successfully!');
             loadData();
         } else {
-            alert('Failed to save fan settings');
+            alert('Failed to save fan settings: ' + (result.message || 'Unknown error'));
         }
     } catch (error) {
         console.error('Error saving fan config:', error);

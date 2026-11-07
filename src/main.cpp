@@ -8,6 +8,7 @@
 #include <PubSubClient.h>
 #include <Preferences.h>
 #include "config.h"
+#include "fan_control.h"
 
 // Temperature sensors
 OneWire oneWire(ONE_WIRE_BUS);
@@ -36,6 +37,7 @@ int fan1RPM = 0;            // Fan 1 actual speed (RPM)
 int fan2RPM = 0;            // Fan 2 actual speed (RPM)
 bool manualMode = false;
 int manualFanSpeed = 0;
+AutomaticFanControl automaticFanControl;
 bool isHotspotMode = false;  // Track if in hotspot mode
 int activeSensorCount = DEFAULT_SENSOR_COUNT;  // Number of active sensors (1-5)
 
@@ -57,6 +59,7 @@ String mqttTopicPrefix;
 float fanMinTemp;
 float fanMaxTemp;
 int fanMinSpeed;        // Minimum fan speed % (15% for Noctua fans)
+int fanAutoIntervalSeconds;
 bool mqttEnabled;       // Enable/disable MQTT
 
 // Last MQTT values for change detection
@@ -101,6 +104,12 @@ void loadConfiguration() {
     fanMinTemp = preferences.getFloat("fan_min_temp", DEFAULT_FAN_MIN_TEMP);
     fanMaxTemp = preferences.getFloat("fan_max_temp", DEFAULT_FAN_MAX_TEMP);
     fanMinSpeed = preferences.getInt("fan_min_speed", DEFAULT_FAN_MIN_SPEED);
+    fanAutoIntervalSeconds = preferences.getInt("fan_interval", DEFAULT_FAN_AUTO_INTERVAL_SECONDS);
+    if (!isFanAutoIntervalValid(fanAutoIntervalSeconds)) {
+        Serial.printf("Invalid saved fan interval %d; using default %d seconds\n",
+                      fanAutoIntervalSeconds, DEFAULT_FAN_AUTO_INTERVAL_SECONDS);
+        fanAutoIntervalSeconds = DEFAULT_FAN_AUTO_INTERVAL_SECONDS;
+    }
     activeSensorCount = preferences.getInt("sensor_count", DEFAULT_SENSOR_COUNT);
     mqttEnabled = preferences.getBool("mqtt_enabled", DEFAULT_MQTT_ENABLED);
     
@@ -112,6 +121,7 @@ void loadConfiguration() {
     Serial.printf("MQTT Enabled: %s\n", mqttEnabled ? "Yes" : "No");
     Serial.printf("Fan Control: %.1f°C - %.1f°C (Min Speed: %d%%)\n", fanMinTemp, fanMaxTemp, fanMinSpeed);
     Serial.printf("Active Sensors: %d\n", activeSensorCount);
+    Serial.printf("Fan update interval: %d seconds\n", fanAutoIntervalSeconds);
 }
 
 void saveConfiguration() {
@@ -125,6 +135,7 @@ void saveConfiguration() {
     preferences.putFloat("fan_min_temp", fanMinTemp);
     preferences.putFloat("fan_max_temp", fanMaxTemp);
     preferences.putInt("fan_min_speed", fanMinSpeed);
+    preferences.putInt("fan_interval", fanAutoIntervalSeconds);
     preferences.putBool("mqtt_enabled", mqttEnabled);
     
     preferences.end();
@@ -305,8 +316,8 @@ void setupFan() {
     // Use INPUT_PULLUP to enable ESP32's internal pull-up resistors (~45kΩ)
     pinMode(FAN1_TACHO_PIN, INPUT_PULLUP);
     pinMode(FAN2_TACHO_PIN, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(FAN1_TACHO_PIN), fan1TachoISR, RISING);
-    attachInterrupt(digitalPinToInterrupt(FAN2_TACHO_PIN), fan2TachoISR, RISING);
+    attachInterrupt(digitalPinToInterrupt(FAN1_TACHO_PIN), fan1TachoISR, FALLING);
+    attachInterrupt(digitalPinToInterrupt(FAN2_TACHO_PIN), fan2TachoISR, FALLING);
     
     setFanSpeed(0);
     Serial.println("Dual fan controller initialized with RPM feedback (NF-F12 industrialPPC-2000)");
@@ -341,20 +352,20 @@ void readFanRPM() {
         float fan1PPS = (float)fan1Pulses / (elapsed / 1000.0);
         float fan2PPS = (float)fan2Pulses / (elapsed / 1000.0);
         
-        if (fan1PPS > 1000) {
+        if (fan1PPS > 100000) {
             Serial.printf("[ERROR] Fan1: %lu pulses in %lu ms (%.0f Hz) - NOISE DETECTED! Using 0 RPM\n", 
                          fan1Pulses, elapsed, fan1PPS);
             fan1RPM = 0;
         } else {
-            fan1RPM = (fan1Pulses * 30000) / elapsed;
+            fan1RPM = (fan1Pulses / 1000 * 60 / 2) / elapsed;
         }
         
-        if (fan2PPS > 1000) {
+        if (fan2PPS > 100000) {
             Serial.printf("[ERROR] Fan2: %lu pulses in %lu ms (%.0f Hz) - NOISE DETECTED! Using 0 RPM\n", 
                          fan2Pulses, elapsed, fan2PPS);
             fan2RPM = 0;
         } else {
-            fan2RPM = (fan2Pulses * 30000) / elapsed;
+            fan2RPM = (fan2Pulses * 1000 * 60 / 2) / elapsed;
         }
         
         // Debug output
@@ -442,29 +453,12 @@ void calculateFanSpeed() {
         }
     }
     
-    if (!hasValidTemp) {
-        setFanSpeed(0);
-        return;
+    int targetSpeed = automaticFanControl.update(
+        maxTemp, hasValidTemp, fanMinTemp, fanMaxTemp, fanMinSpeed, fanSpeed,
+        millis(), static_cast<uint32_t>(fanAutoIntervalSeconds) * 1000U);
+    if (targetSpeed != fanSpeed) {
+        setFanSpeed(targetSpeed);
     }
-    
-    // Calculate speed based on temperature
-    int targetSpeed = 0;
-    
-    if (maxTemp <= fanMinTemp) {
-        targetSpeed = 0;
-    } else if (maxTemp >= fanMaxTemp) {
-        targetSpeed = 100;
-    } else {
-        // Linear interpolation
-        float range = fanMaxTemp - fanMinTemp;
-        float tempAboveMin = maxTemp - fanMinTemp;
-        float percentage = (tempAboveMin / range) * 100.0;
-        
-        // Round to nearest 5%
-        targetSpeed = round(percentage / 5.0) * 5;
-    }
-    
-    setFanSpeed(targetSpeed);
 }
 
 // ==================== MQTT Publishing ====================
@@ -608,6 +602,7 @@ void setupWebServer() {
         doc["fanMinTemp"] = fanMinTemp;
         doc["fanMaxTemp"] = fanMaxTemp;
         doc["fanMinSpeed"] = fanMinSpeed;    // Minimum fan speed %
+        doc["fanAutoIntervalSeconds"] = fanAutoIntervalSeconds;
         doc["mqttBroker"] = mqttBroker;
         doc["mqttPort"] = mqttPort;
         doc["mqttUser"] = mqttUser;
@@ -653,6 +648,14 @@ void setupWebServer() {
         DynamicJsonDocument doc(512);
         deserializeJson(doc, (char*)data);
         
+        if (doc.containsKey("fanAutoIntervalSeconds") &&
+            (!doc["fanAutoIntervalSeconds"].is<int>() ||
+             !isFanAutoIntervalValid(doc["fanAutoIntervalSeconds"].as<int>()))) {
+            request->send(400, "application/json",
+                          "{\"success\":false,\"message\":\"Fan interval must be an integer between 2 and 3600 seconds\"}");
+            return;
+        }
+
         bool needsMqttReconnect = false;
         
         // Update MQTT settings
@@ -690,6 +693,9 @@ void setupWebServer() {
         if (doc.containsKey("fanMinSpeed")) {
             int newMinSpeed = doc["fanMinSpeed"];
             fanMinSpeed = constrain(newMinSpeed, 0, 100);
+        }
+        if (doc.containsKey("fanAutoIntervalSeconds")) {
+            fanAutoIntervalSeconds = doc["fanAutoIntervalSeconds"];
         }
         
         // Update MQTT enabled/disabled

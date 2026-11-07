@@ -1,4 +1,4 @@
-# ESP32 Rack Fan Controller - Simple_2
+# ESP32 Rack Fan Controller
 
 ## 🎯 Projekt-Übersicht
 
@@ -7,34 +7,38 @@ Automatische Lüftersteuerung basierend auf Temperaturmessungen mit MQTT-Integra
 ## ✨ Features
 
 ### Kernfunktionen
-- **Automatische Lüftersteuerung**: Linear gesteuert zwischen Min/Max Temperatur (0-100% in 5% Schritten)
+- **Automatische Lüftersteuerung**: Linear zwischen Min/Max Temperatur, auf 1% gerundet; Änderungsintervall einstellbar
 - **Manuelle Übersteuerung**: Direktsteuerung des Lüfters über Web Interface
 - **MQTT Integration**: Automatisches Publishing von Temperaturen und Lüftergeschwindigkeit
-- **Persistente Konfiguration**: Alle Einstellungen überleben Neustart
+- **Persistente Konfiguration**: WLAN-, MQTT- und Regelungseinstellungen überleben einen Neustart
 
 ### Hardware
-- **3x DS18B20** Temperatursensoren (OneWire auf GPIO 4)
+- **Bis zu 5 DS18B20** Temperatursensoren (OneWire auf GPIO 4, standardmäßig 2 aktiv)
 - **2x Noctua NF-F12 industrialPPC-2000 PWM** Lüfter
-  - Fan 1: PWM auf GPIO 5, Tacho auf GPIO 18
-  - Fan 2: PWM auf GPIO 19, Tacho auf GPIO 21
+  - Fan 1: PWM auf GPIO 5, Tacho auf GPIO 32
+  - Fan 2: PWM auf GPIO 18, Tacho auf GPIO 33
   - Beide Lüfter werden parallel mit gleicher Geschwindigkeit gesteuert
 - **ESP32 DevKit V1**
 
 ### MQTT Topics
 - `esp/rack/temperature1` - Sensor 1
 - `esp/rack/temperature2` - Sensor 2  
-- `esp/rack/temperature3` - Sensor 3
+- `esp/rack/temperature3` bis `esp/rack/temperature5` - weitere aktive Sensoren
 - `esp/rack/fan/speed` - Aktuelle Lüftergeschwindigkeit (0-100%)
 
 ### MQTT Update-Logik
 - **Regulär**: Alle 60 Sekunden
-- **Bei Änderung**: > 1% Abweichung (mindestens 5 Sekunden Abstand)
+- **Bei Änderung**: Temperaturabweichung > 1% oder PWM-Änderung um mindestens einen Prozentpunkt (mindestens 5 Sekunden Abstand)
+- **Sensorausfall**: Ungültige Messwerte werden nicht veröffentlicht. Der letzte `retained` MQTT-Wert bleibt deshalb beim Broker erhalten.
 
 ### Fan Control Logik
 - **Sensor-Auswahl**: Maximum aller verfügbaren Sensoren
 - **Linear**: Zwischen Min-Temp (0%) und Max-Temp (100%)
-- **Schritte**: 5% (0%, 5%, 10%, ..., 100%)
-- **Default**: 25°C = 0%, 40°C = 100%
+- **Auflösung**: Auf ganze Prozent gerundet. Positive Werte unter der eingestellten Mindestgeschwindigkeit werden auf diese angehoben.
+- **Zeitverhalten**: Die Temperatur wird ungefähr alle 2 Sekunden gelesen. Der PWM-Sollwert wird regulär frühestens nach dem einstellbaren Intervall geändert (2–3600 Sekunden, standardmäßig 60), und zwar direkt auf den dann berechneten Wert. Das ist keine Begrenzung auf 1 Prozentpunkt pro Intervall.
+- **Ausnahmen**: Bei mindestens Max-Temperatur werden sofort 100% angefordert. Die erste gültige Messung und die Wiederkehr eines gültigen Sensors nach einem vollständigen Sensorausfall werden sofort verarbeitet. Im manuellen Modus gelten keine Wartezeiten.
+- **Sensorausfall**: Ohne gültige Temperatur schaltet der Automatikmodus die Lüfter sofort aus. Als gültig gelten Messwerte von 0 bis 80°C.
+- **Default**: 25°C = 0%, 40°C = 100%, Mindestgeschwindigkeit 15%, Änderungsintervall 60 Sekunden.
 
 ## 🚀 Quick Start
 
@@ -44,12 +48,12 @@ DS18B20 Sensoren:     GPIO 4 (OneWire)
 
 Fan 1 (NF-F12):
   - PWM Signal:       GPIO 5
-  - Tacho Signal:     GPIO 18
+  - Tacho Signal:     GPIO 32
   - +12V, GND:        Netzteil
 
 Fan 2 (NF-F12):
-  - PWM Signal:       GPIO 19
-  - Tacho Signal:     GPIO 21
+  - PWM Signal:       GPIO 18
+  - Tacho Signal:     GPIO 33
   - +12V, GND:        Netzteil
 
 ESP32:
@@ -61,7 +65,6 @@ Die PWM-Signale (25kHz) von den ESP32 GPIOs steuern beide Lüfter parallel.
 
 ### 2. Projekt bauen und hochladen
 ```bash
-cd Simple_2
 platformio run --target upload        # Firmware
 platformio run --target uploadfs      # Web Interface
 ```
@@ -79,15 +82,11 @@ http://<ESP32-IP-Address>
 
 ## ⚙️ Konfiguration
 
-### WiFi (hardcoded)
-In `include/config.h`:
-```cpp
-#define WIFI_SSID "WLAN-NAME"
-#define WIFI_PASSWORD "wlan-password"
-```
+### WiFi
+Bis zu fünf Netzwerke können im Webinterface verwaltet werden. Beim Start versucht der ESP32 die gespeicherten Netzwerke nacheinander, in bis zu drei Durchläufen. Falls keine Verbindung zustande kommt, startet er den Setup-Hotspot aus `include/config.h`. Ein dort konfiguriertes Standardnetz wird verwendet, wenn keine gespeicherten Netze vorhanden sind. Änderungen an der WLAN-Liste erfordern einen Neustart, um eine neue Verbindung herzustellen.
 
 ### MQTT (über Web Interface anpassbar)
-- **Broker**: 192.168.1.12 (default)
+- **Broker**: 192.168.1.15 (default)
 - **Port**: 1883 (default)
 - **Topic Prefix**: esp/rack (default)
 - **Auth**: Optional (Username/Password)
@@ -95,17 +94,23 @@ In `include/config.h`:
 ### Fan Control (über Web Interface anpassbar)
 - **Min Temperatur**: 25.0°C (default) → 0% Speed
 - **Max Temperatur**: 40.0°C (default) → 100% Speed
+- **Minimale Lüftergeschwindigkeit**: 15% (default)
+- **Aktive Sensoren**: 2 (default; 1–5 einstellbar)
+- **Mindestzeit zwischen automatischen Änderungen**: 60 Sekunden (default; 2–3600 Sekunden einstellbar)
+
+Gespeicherte Einstellungen haben Vorrang vor den Standardwerten in `include/config.h`.
 
 ## 📊 Web Interface
 
 ### Hauptseite
-- **Live Temperaturanzeige**: Alle 3 Sensoren
-- **Fan Control**: Auto/Manual Toggle + Speed Display
+- **Live Temperaturanzeige**: Je eine Anzeige pro aktivem Sensor
+- **Fan Control**: Auto/Manual Toggle, PWM-Sollwert und Drehzahlanzeige für beide Lüfter
 - **Manuelle Steuerung**: Slider + Preset-Buttons (0%, 25%, 50%, 75%, 100%)
 
 ### Konfiguration
-- **Auto Control Settings**: Min/Max Temperatur einstellen
+- **Auto Control Settings**: Sensoranzahl, Min/Max Temperatur, Mindestgeschwindigkeit und Änderungsintervall einstellen
 - **MQTT Configuration**: Broker, Port, Topics, Authentication
+- **WiFi Networks**: Netzwerke scannen, hinzufügen und löschen
 - **System Info**: IP, Uptime, Restart-Button
 
 ## 🔧 Technische Details
@@ -118,9 +123,12 @@ In `include/config.h`:
 - Preferences - Persistente Speicherung
 
 ### Persistente Speicherung
-Alle Einstellungen werden im ESP32 Flash gespeichert:
+Folgende Einstellungen werden im ESP32 Flash gespeichert:
 - MQTT Broker, Port, User, Password, Topic Prefix
-- Fan Min/Max Temperatur
+- Fan Min/Max Temperatur, Mindestgeschwindigkeit, Änderungsintervall und aktive Sensoranzahl
+- Bis zu fünf WLAN-Netzwerke
+
+Der manuelle Modus und sein Sollwert werden nicht dauerhaft gespeichert.
 
 ### API Endpoints
 
@@ -132,6 +140,10 @@ Liefert aktuellen Status:
   "temp2": 18.2,
   "temp3": -999.0,
   "fanSpeed": 35,
+  "fan1RPM": 700,
+  "fan2RPM": 700,
+  "activeSensorCount": 2,
+  "fanAutoIntervalSeconds": 60,
   "manualMode": false,
   "mqttConnected": true,
   "fanMinTemp": 25.0,
@@ -153,16 +165,25 @@ Setzt manuellen Modus:
 Speichert Konfiguration:
 ```json
 {
-  "mqttBroker": "192.168.1.12",
+  "mqttBroker": "192.168.1.15",
   "mqttPort": 1883,
   "mqttTopicPrefix": "esp/rack",
   "fanMinTemp": 25.0,
-  "fanMaxTemp": 40.0
+  "fanMaxTemp": 40.0,
+  "fanMinSpeed": 15,
+  "fanAutoIntervalSeconds": 60,
+  "activeSensorCount": 2
 }
 ```
 
 #### POST `/api/restart`
 Startet ESP32 neu
+
+#### WLAN-Endpunkte
+- GET `/api/wifi/list`: gespeicherte Netzwerke und Verbindungsstatus
+- GET `/api/wifi/scan`: verfügbare Netzwerke scannen
+- POST `/api/wifi/add`: Netzwerk mit `ssid` und `password` hinzufügen oder aktualisieren
+- POST `/api/wifi/delete`: Netzwerk anhand der `ssid` löschen
 
 ## 📡 Home Assistant Integration
 
@@ -229,7 +250,7 @@ entities:
 ### Serial Output
 ```
 === ESP32 Rack Fan Controller ===
-MQTT Broker: 192.168.1.12:1883
+MQTT Broker: 192.168.1.15:1883
 MQTT Topic Prefix: esp/rack
 Fan Control: 25.0°C - 40.0°C
 Found 2 temperature sensors

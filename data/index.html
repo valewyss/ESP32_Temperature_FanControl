@@ -84,7 +84,13 @@
                     <input type="number" id="fanMinSpeed" min="0" max="100" step="5" class="input-field">
                     <span class="unit">%</span>
                 </div>
+                <div>
+                    <label for="fanAutoIntervalSeconds">Minimum Time Between Auto Speed Changes</label>
+                    <input type="number" id="fanAutoIntervalSeconds" min="2" max="3600" step="1" class="input-field">
+                    <span class="unit">seconds (2-3600)</span>
+                </div>
             </div>
+            <p class="info-text">At max temperature, the fans go to 100% without waiting. Manual changes are immediate.</p>
             <button class="btn btn-primary" onclick="saveFanConfig()">Save Fan Settings</button>
         </div>
         
